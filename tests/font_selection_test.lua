@@ -54,16 +54,22 @@ W.open('appearance')
 for _,dropdown in pairs(O.panel._menus) do
  dropdown:GenerateMenu()
  for _,entry in ipairs(dropdown.menuDescription.entries) do
-  local selectedFont
-  local guarded=setmetatable({SetFontObject=function(_,font)selectedFont=font end},{__index=function(_,key)error('Forbidden compositor lookup: '..key)end})
-  entry.initializer({fontString=guarded});eq(selectedFont,O.panel._menuFont,'native rows use a shared Font object')
+  local selectedFont, fittedLabel
+  local guarded=setmetatable({SetFontObject=function(_,font)selectedFont=font end,SetTextToFit=function(_,label)fittedLabel=label end},{__index=function(_,key)error('Forbidden compositor lookup: '..key)end})
+  entry.initializer({fontString=guarded})
+  if dropdown==W.control('font') then
+   eq(fittedLabel,entry.label,'font preview fits the entry label')
+   assert(selectedFont,'font preview uses a Font object')
+  else
+   eq(selectedFont,O.panel._menuFont,'native rows use a shared Font object')
+  end
  end
 end
 local function choose(name) W.open('appearance');W.choose(W.control('font'),name) end
 for _,name in ipairs({'Expressway','2002','2002 Bold','Arial','Friz Quadrata','Game tooltip'})do
  choose(name);allSurfaces(fonts[name] or (name=='Arial' and 'Fonts\\ARIALN.TTF' or tooltipFont))
  eq(X.profile.font,name);eq(W.control('font').Text:GetText(),name,'selected caption remains visible')
- eq(O.panel._pool['tab:profiles'].text:GetText(),'Profiles')
+ eq(O.panel._pool[':tab:profiles'].text:GetText(),'Profiles')
 end
 -- Repair a native/global font pass without changing the user's preference.
 choose('Expressway');UI.cells[1].title:SetFont(tooltipFont,12,'');O.panel._menuFont:SetFont(tooltipFont,18,'')

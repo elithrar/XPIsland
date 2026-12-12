@@ -1,5 +1,11 @@
 local _, ns = ...
 local SND = ns.SomethingNeedDoing; local I = SND._
+-- Colons separate the parts of a pooled widget key (e.g. the value
+-- editor of a slider). A colon in an add-on's own ID is literal.
+local escapes = {[':']='%3A',['%']='%25'}
+local function keyPart(id)
+    return (id:gsub('[:%%]',escapes))
+end
 function SND.Pages.Profiles() return { id='profiles', label='Profiles', _profiles=true } end
 SND._install[#SND._install + 1] = function(app)
     function app:Options(spec)
@@ -19,7 +25,15 @@ SND._install[#SND._install + 1] = function(app)
         end
         I.array(spec.pages, 'pages', true)
         I.check((spec.width==nil or (SND.Values.Number(spec.width) and spec.width>=160)) and (spec.height==nil or (SND.Values.Number(spec.height) and spec.height>=140)), 'invalid panel dimensions')
+        I.check(spec.footer==nil or type(spec.footer)=='string','footer must be a string')
         spec.layout=I.formLayout(spec.layout)
+        for _,slot in ipairs({'header','subheader'})do
+            local component=spec[slot]
+            if component~=nil then
+                I.check(I.plain(component) and SND.Values.Number(component.width) and component.width>0
+                    and type(component.create)=='function',slot..' requires a positive width and a component factory')
+            end
+        end
         local pageIDs={}
         local function choices(entries)
             I.array(entries,'choices')
@@ -28,9 +42,13 @@ SND._install[#SND._install + 1] = function(app)
         for _,page in ipairs(spec.pages)do
             I.check(I.plain(page) and type(page.id)=='string' and page.id~='' and not pageIDs[page.id], 'invalid or duplicate page id')
             pageIDs[page.id]=true
+            local pagePrefix=keyPart(page.id)..':'
+            page._tabKey=':tab:'..page.id
             I.array(page.sections==nil and {} or page.sections, 'sections')
-            for _,section in ipairs(page.sections or {})do
+            for si,section in ipairs(page.sections or {})do
                 I.check(I.plain(section),'section must be a plain table')
+                I.check(section.flow==nil or section.flow=='row' or section.flow=='column','section flow must be row or column')
+                section._titleKey=pagePrefix..'section:'..si
                 section.layout=I.formLayout(section.layout,spec.layout)
                 I.array(section.controls==nil and {} or section.controls,'controls')
                 local controlIDs={}
@@ -38,6 +56,7 @@ SND._install[#SND._install + 1] = function(app)
                     I.check(I.plain(c) and ({checkbox=true,slider=true,number=true,text=true,select=true,font=true,color=true,button=true,description=true,custom=true})[c.type], 'invalid control type')
                     I.check(c.id==nil or (type(c.id)=='string' and c.id~=''), 'control id must be a nonempty string')
                     local id=c.id or tostring(index);I.check(not controlIDs[id],'duplicate control id');controlIDs[id]=true
+                    c._poolKey=pagePrefix..si..':'..keyPart(id)
                     for _,key in ipairs({'enabled','visible','preview','action','create'})do I.check(c[key]==nil or type(c[key])=='function', key..' must be a function')end
                     if c.type=='custom' then I.check(type(c.create)=='function','custom requires create')
                     elseif c.type=='button' then I.check(type(c.action)=='function','button requires action')
@@ -52,6 +71,7 @@ SND._install[#SND._install + 1] = function(app)
                     I.check(c.width==nil or (SND.Values.Number(c.width) and c.width>0),'control width must be positive')
                     I.check(c.align==nil or (c.type=='button' and (c.align=='start' or c.align=='field' or c.align=='stretch')),'invalid control alignment')
                     I.check(c.step==nil or (SND.Values.Number(c.step) and c.step>0), 'control step must be positive')
+                    I.check(c.editable==nil or (c.type=='slider' and type(c.editable)=='boolean'), 'editable must be a boolean on a slider')
                     I.check(c.format==nil or c.format=='percent' or type(c.format)=='function', 'invalid control formatter')
                     if c.choices~=nil and type(c.choices)~='function' then choices(c.choices)end
                 end
@@ -61,17 +81,18 @@ SND._install[#SND._install + 1] = function(app)
         local ids={}
         for _, page in ipairs(spec.pages) do I.check(type(page.id)=='string' and not ids[page.id],'duplicate or missing page id');ids[page.id]=true;panel._pages[#panel._pages+1]=page end
         panel._page=spec.pages[1].id
+        local tabs = #panel._pages > 1 and panel._pages or {}
         local function frame(id,kind,parent,template)
             if panel._used then panel._used[id]=true end
             if not panel._pool[id] then panel._pool[id]=CreateFrame(kind,nil,parent,template) end
             return panel._pool[id]
         end
         local function requireResource(ok,err)I.check(ok,type(err)=='table' and err.message or 'UI resource unavailable')end
-        local function text(id,parent,value,role)
+        local function text(id,parent,value,role,fontOptions)
             if panel._usedText then panel._usedText[id]=true end
             local label=panel._texts[id]
             if not label then label=parent:CreateFontString(nil,'OVERLAY','GameTooltipText');panel._texts[id]=label end
-            requireResource(app.fonts:Apply(label,role or 'control'));requireResource(app.ui:Color(label,role=='heading' and 'accent' or role=='muted' and 'muted' or 'text'));label:SetText(value or '');label:SetJustifyH('LEFT');label:Show();return label
+            requireResource(app.fonts:Apply(label,role or 'control',fontOptions));requireResource(app.ui:Color(label,role=='heading' and 'accent' or role=='muted' and 'muted' or 'text'));label:SetText(value or '');label:SetJustifyH('LEFT');label:Show();return label
         end
         local function fitButton(button)
             local label=button.text
@@ -88,6 +109,33 @@ SND._install[#SND._install + 1] = function(app)
         local function button(id,parent,label,action)
             local b=ownedControl(id,parent,'button');b:SetSize(math.min(230,math.max(1,parent:GetWidth())),26)
             b.text=text(id..':text',b,label);panel._buttons[id]=b;b:SetScript('OnClick',action);fitButton(b);return b
+        end
+        local textClose
+        local function refreshClose()
+            local shell = panel.frame
+            local close
+            if shell._sndGameDialog then
+                -- The template owns the corner anchor, hit area, textures and
+                -- OnClick. Its callback lets SND close its own transient UI.
+                close = frame('gameClose','Button',shell,'UIPanelCloseButtonDefaultAnchors')
+                if not shell.onCloseCallback then
+                    shell.onCloseCallback = function() panel:Close(); return false end
+                end
+            else
+                if not textClose then
+                    -- The native frame and label enter their pools before all
+                    -- setters succeed. Retry setup on those objects after failure.
+                    close = button('textClose',shell,'×',function() panel:Close() end)
+                    close:SetWidth(26);close:SetPoint('TOPRIGHT',-10,-10)
+                    textClose = close
+                end
+                close = textClose
+                fitButton(close)
+            end
+            local previous = panel._pool.close
+            if previous and previous~=close then previous:Hide() end
+            panel._pool.close = close
+            close:Show()
         end
         local function input(id,parent,width)
             local edit=ownedControl(id,parent,'input')
@@ -128,33 +176,45 @@ SND._install[#SND._install + 1] = function(app)
             -- Detach the lifetime before native cleanup or consumer callbacks.
             -- A failure/reentrant hide must not strand a registered page scope.
             local view=self._view;self._view=nil
-            local components=self._components;self._components={}
             if view then view:Cancel()end
             self:_cancelEditors()
-            for _,component in pairs(components)do I.call(app,component.Hide,component)end
             self._deactivating=nil
         end
         local function color(control)
             local picker=ColorPickerFrame
-            if not picker or not picker.SetupColorPickerAndShow then return report(false,I.error('unavailable')) end
+            if not picker or not picker.SetupColorPickerAndShow or not picker.GetExtraInfo then return report(false,I.error('unavailable')) end
             panel:_cancelEditors()
-            local _,revision=app._settingsStore:Read()
-            local edit={original=app:Get(control.key),revision=revision,preview=control.preview,opening=true};panel._edit=edit
-            local function owns() return panel._edit==edit and picker:GetExtraInfo()==edit end
-            local function cancel()
-                if not owns() then return end
+            local function pickerOwns(edit)
+                local marker=picker:GetExtraInfo()
+                return SND.Values.Readable(marker) and rawequal(marker,edit)
+            end
+            local function restore(edit)
                 panel._edit=nil;if edit.preview then I.call(app,edit.preview,I.copy(edit.original)) end
             end
             if not panel._pickerHook then
-                local hooked, hook=app._system:HookScript(picker,'OnHide',function()
+                local owner=app:Scope()
+                local hooked, hook=owner:HookScript(picker,'OnHide',function()
                     local hidden=panel._edit
-                    app._system:After(0,'picker-hidden',function()
-                        if panel._edit==hidden and hidden and not picker:IsShown() then panel:_cancelEditors(true) end
+                    if not hidden then return end
+                    owner:After(0,'picker-hidden',function()
+                        if panel._edit==hidden and not picker:IsShown() then panel:_cancelEditors(true) end
                     end)
                 end)
-                if not hooked then panel._edit=nil;return report(false,hook)end
-                panel._pickerHook=hook
+                if hooked then
+                    -- Setup replaces the callback and extraInfo even if the
+                    -- singleton is already shown and never fires OnHide.
+                    hooked,hook=owner:PostHook(picker,'SetupColorPickerAndShow',function()
+                        local displaced=panel._edit
+                        if displaced and not pickerOwns(displaced) then restore(displaced) end
+                    end)
+                end
+                if not hooked then owner:Cancel();return report(false,hook)end
+                panel._pickerHook=owner
             end
+            local _,revision=app._settingsStore:Read()
+            local edit={original=app:Get(control.key),revision=revision,preview=control.preview,opening=true};panel._edit=edit
+            local function owns() return panel._edit==edit and pickerOwns(edit) end
+            local function cancel() if owns() then restore(edit) end end
             picker:SetupColorPickerAndShow({r=edit.original[1],g=edit.original[2],b=edit.original[3],hasOpacity=false,extraInfo=edit,
                 swatchFunc=function()
                     if not owns() then return end
@@ -189,15 +249,19 @@ SND._install[#SND._install + 1] = function(app)
                     shortened=shortened:sub(1,last-1);label:SetText(shortened..'...')
                 end
                 dropdown._truncated=shortened~=full
-                label:ClearAllPoints();label:SetPoint('CENTER',dropdown,'CENTER',-4,0);label:SetWidth(available);label:SetHeight(dropdown:GetHeight());label:SetJustifyH('CENTER');label:SetJustifyV('MIDDLE');label:SetWordWrap(false)
+                label:ClearAllPoints()
+                if dropdown._sndGameDropdown then
+                    label:SetPoint('LEFT',dropdown,'LEFT',10,0);label:SetJustifyH('LEFT')
+                else
+                    label:SetPoint('CENTER',dropdown,'CENTER',-4,0);label:SetJustifyH('CENTER')
+                end
+                label:SetWidth(available);label:SetHeight(dropdown:GetHeight());label:SetJustifyV('MIDDLE');label:SetWordWrap(false)
             end)
             dropdown._captioning=nil
             if not ok then error(err,0)end
         end
-        local function dropdown(id,parent,entries,get,set)
+        local function dropdown(id,parent,entries,get,set,previewFonts)
             local d=ownedControl(id,parent,'dropdown');panel._menus[id]=d;d:SetSize(230,26)
-            -- Keep native menu/selection behavior, but own the closed control's
-            -- chrome. Forever's template artwork extends beyond its bounds.
             if not panel._menuFont then panel._menuFont=CreateFont(app.name..'_SND_Menu')end
             requireResource(app.fonts:Apply(panel._menuFont,'menu'))
             d:SetupMenu(function(_,root)
@@ -205,9 +269,13 @@ SND._install[#SND._install + 1] = function(app)
                 -- them. Reject their responders before they touch any owner.
                 local owner=panel._view
                 local revision=app._settingsStore and app._settingsStore._revision
-                local function choose(value)
+                local function choose(value,input)
                     if not owner or not owner.active or panel._view~=owner or not panel:IsShown() then return end
                     if app._settingsStore and app._settingsStore._revision~=revision then return end
+                    if d:GetMenuDescription()~=root then return end
+                    -- A wheel or stepper picks a radio on the current, closed
+                    -- dropdown. A mouse-button selection belongs to its popup.
+                    if not d:IsMenuOpen() and not (input and input.context==MenuInputContext.MouseWheel) then return end
                     set(value)
                 end
                 root:SetScrollMode(240)
@@ -220,10 +288,18 @@ SND._install[#SND._install + 1] = function(app)
                 if type(entries)=='function' then offered=entries() end
                 offered=I.copy(offered)
                 choices(offered)
-                for _, entry in ipairs(offered) do
+                for index, entry in ipairs(offered) do
                     local row=root:CreateRadio(entry.label,function(value)return I.equal(get(),value)end,choose,entry.value)
-                    row:AddInitializer(function(native) if native.fontString then native.fontString:SetFontObject(panel._menuFont) end end)
+                    row:AddInitializer(function(native)
+                        local label=native.fontString
+                        if label then
+                            local font=previewFonts and app.fonts:_menuPreview(index,entry.value) or panel._menuFont
+                            label:SetFontObject(font)
+                            if previewFonts then label:SetTextToFit(entry.label) end
+                        end
+                    end)
                 end
+                requireResource(app.ui:StyleMenu(root))
             end)
             if d.Text and not d._captionHooks then
                 local owner=app:Scope()
@@ -242,16 +318,93 @@ SND._install[#SND._install + 1] = function(app)
             for _,entry in ipairs(offered)do if I.equal(entry.value,selected)then label=entry.label;break end end
             d:SetDefaultText(label);caption(d,label);return d
         end
-        local function control(id,parent,c,width)
-            local kind=c.type;local widget,label
+        local function editableSlider(id,parent,c,field,slider,width)
+            local group=frame(id..':field','Frame',parent)
+            local entryWidth=math.min(width,math.max(48,math.min(72,math.floor(width/4))))
+            local entry=input(id..':value',parent,entryWidth)
+            entry:SetJustifyH('RIGHT')
+            if not entry._sndRestoreOnBlur then
+                local ok,hook=app._system:HookScript(entry,'OnEditFocusLost',function(edit)
+                    edit:SetText(tostring(app:Get(c.key)))
+                end)
+                requireResource(ok,hook)
+                entry._sndRestoreOnBlur=hook
+                entry:SetScript('OnEscapePressed',function(edit)edit:ClearFocus()end)
+            end
+            if not entry:HasFocus() then entry:SetText(tostring(app:Get(c.key))) end
+            local view=panel._view
+            entry:SetScript('OnEnterPressed',function(edit)
+                if not view or not view.active or view~=panel._view or not edit:IsEnabled() or not edit:HasFocus() then return end
+                local value=tonumber(edit:GetText())
+                edit:ClearFocus() -- focus loss restores the last committed text, including on rejection
+                if not SND.Values.Number(value) or value<field.min or value>field.max then return end
+                local steps=(value-field.min)/(c.step or 1)
+                if value~=field.max and math.abs(steps-math.floor(steps+.5))>1e-7 then return end
+                if field.type=='integer' and value~=math.floor(value) then return end
+                report(app:Set(c.key,value))
+            end)
+            -- On a narrow field keep the rail usable and let the entry occupy a
+            -- second line. The standard row then measures both controls and any hint.
+            local inline=width>=entryWidth+56
+            group:SetHeight(inline and 26 or 56);group:Show()
+            slider:ClearAllPoints();slider:SetPoint('TOPLEFT',group,'TOPLEFT')
+            slider:SetSize(inline and width-entryWidth-8 or width,26)
+            entry:ClearAllPoints();entry:SetPoint('TOPRIGHT',group,'TOPRIGHT',0,inline and 0 or -30)
+            return group,entry
+        end
+        local function customComponent(id,parent,specification,width)
+            local container=frame(id,'Frame',parent)
+            local view=panel._view
+            if not view or not view.active then return container,0 end
+            container:SetWidth(width);container:Show()
+            if not view.active then return container,0 end
+            local lifetime=panel._components[id]
+            if not lifetime then
+                local scope=app:Scope()
+                lifetime=I.handle(view,function()
+                    panel._components[id]=nil
+                    scope:Cancel()
+                    if lifetime.component then I.call(app,lifetime.component.Hide,lifetime.component) end
+                    container:Hide()
+                end)
+                -- Own the scope before running consumer code so partial setup is
+                -- canceled even if the factory raises or closes the page itself.
+                panel._components[id]=lifetime
+                local component=specification.create(container,app,scope)
+                I.check(component and type(component.Refresh)=='function' and type(component.Layout)=='function'
+                    and type(component.Hide)=='function','invalid custom component')
+                if not lifetime.active then
+                    I.call(app,component.Hide,component)
+                    return container,0
+                end
+                lifetime.component=component
+            end
+            local component=lifetime.component
+            component:Refresh()
+            if not lifetime.active then return container,0 end
+            local height=component:Layout(width)
+            I.check(SND.Values.Number(height) and height>=0,'custom layout must return a finite nonnegative height')
+            container:SetHeight(height)
+            return container,height,component
+        end
+        local function control(id,parent,c,width,layout)
+            local kind=c.type;local widget,label,group,entry
             local field=c.key and app._settingsFields and app._settingsFields[c.key]
             if c.key then I.check(field,'control binds unknown field: '..c.key) end
-            local function write(value) if not panel._refreshing then report(app:Set(c.key,value)) end end
+            local function write(value)
+                if panel._refreshing then return end
+                local ok,err=app:Set(c.key,value)
+                report(ok,err)
+                -- These controls move before their native callback. An adapter
+                -- can reject the gesture or normalize it to the existing value
+                -- without sending the settings notification that repaints them.
+                if kind=='checkbox' and widget:GetChecked()~=app:Get(c.key)
+                    or kind=='slider' and widget:GetValue()~=app:Get(c.key) then
+                    panel:Refresh()
+                end
+            end
             if kind=='custom' then
-                local container=frame(id,'Frame',parent);container:SetWidth(width);container:Show()
-                local component=panel._components[id]
-                if not component then component=c.create(container,app,panel._view);I.check(component and component.Refresh and component.Layout and component.Hide,'invalid custom component');panel._components[id]=component end
-                component:Refresh();local height=component:Layout(width);I.check(SND.Values.Number(height) and height>=0,'custom layout must return a finite nonnegative height');container:SetHeight(height);return container,height,component
+                return customComponent(id,parent,c,width)
             elseif kind=='description' then
                 label=text(id,parent,c.text or c.label,'muted')
             elseif kind=='button' then
@@ -260,7 +413,7 @@ SND._install[#SND._install + 1] = function(app)
                 widget=ownedControl(id,parent,'checkbox');widget:SetSize(20,20);widget:SetChecked(app:Get(c.key))
                 label=text(id..':label',parent,c.label);label:SetWidth(width-28);widget:SetScript('OnClick',function(b)write(b:GetChecked()==true)end)
             elseif kind=='select' or kind=='font' then
-                widget=dropdown(id,parent,kind=='font' and function()return app.fonts:Entries()end or c.choices or {},function()return app:Get(c.key)end,write)
+                widget=dropdown(id,parent,kind=='font' and function()return app.fonts:Entries()end or c.choices or {},function()return app:Get(c.key)end,write,kind=='font')
                 label=text(id..':label',parent,c.label)
             elseif kind=='text' or kind=='number' then
                 widget=input(id,parent,math.min(width,230))
@@ -270,11 +423,22 @@ SND._install[#SND._install + 1] = function(app)
                 label=text(id..':label',parent,c.label)
             elseif kind=='slider' then
                 I.check(field and field.min and field.max,'slider requires bounds')
-                widget=ownedControl(id,parent,'slider');widget:SetSize(math.min(width,260),18);widget:SetOrientation('HORIZONTAL')
+                widget=ownedControl(id,parent,'slider');widget:SetOrientation('HORIZONTAL')
                 widget:SetMinMaxValues(field.min,field.max);widget:SetValueStep(c.step or 1);widget:SetObeyStepOnDrag(true);widget:SetValue(app:Get(c.key))
                 widget:SetScript('OnValueChanged',function(_,value)write(value)end)
-                local value=app:Get(c.key);local formatted=c.format=='percent' and string.format('%g%%',value*100) or type(c.format)=='function' and c.format(value) or tostring(value)
-                label=text(id..':label',parent,c.label..': '..formatted..(c.units and ' '..c.units or ''))
+                label=text(id..':label',parent,c.label)
+                local fieldWidth=math.min(width, layout.fieldWidth, c.width or layout.fieldWidth)
+                if c.editable then
+                    group,entry=editableSlider(id,parent,c,field,widget,fieldWidth)
+                else
+                    local value=app:Get(c.key);local formatted=c.format=='percent' and string.format('%g%%',value*100) or type(c.format)=='function' and c.format(value) or tostring(value)
+                    local readout=text(id..':value',parent,formatted..(c.units and ' '..c.units or ''))
+                    -- A stable value column keeps digit changes from moving the rail during a drag.
+                    readout:SetWidth(math.max(1, math.floor(fieldWidth / 4)))
+                    readout:SetHeight(0);readout:SetWordWrap(true);readout:SetJustifyH('RIGHT')
+                    readout:ClearAllPoints();readout:SetPoint('LEFT',widget,'RIGHT',8,0)
+                    widget:SetHeight(math.max(26,readout:GetStringHeight()))
+                end
             elseif kind=='color' then
                 widget=button(id,parent,'',function()color(c)end)
                 label=text(id..':label',parent,c.label)
@@ -292,8 +456,13 @@ SND._install[#SND._install + 1] = function(app)
                 widget:SetEnabled(allowed);widget:SetAlpha(allowed and 1 or .45);widget:Show()
                 if widget.Text then requireResource(app.ui:Color(widget.Text,'text')) end
                 if label then requireResource(app.ui:Color(label,allowed and 'text' or 'muted')) end
+                if entry then
+                    entry:SetEnabled(allowed);entry:Show()
+                elseif kind=='slider' then
+                    requireResource(app.ui:Color(panel._texts[id..':value'],allowed and 'accent' or 'muted'))
+                end
             end
-            return widget,nil,label
+            return group or widget,nil,label
         end
         function panel:_build()
             local name=app.name..'_SND_Options'
@@ -304,20 +473,35 @@ SND._install[#SND._install + 1] = function(app)
             local f=self._pool.shell;self.frame=f;f:Hide()
             f:SetSize(spec.width or 640,spec.height or 500);f:SetPoint('CENTER');f:SetFrameStrata('DIALOG');f:EnableMouse(true);f:SetMovable(true);f:RegisterForDrag('LeftButton')
             f:SetScript('OnDragStart',function()f:StartMoving()end);f:SetScript('OnDragStop',function()f:StopMovingOrSizing()end)
-            f:SetScript('OnHide',function()if not self._closing then self:_deactivate()end end);requireResource(app.ui:Style(f,'dialog'))
-            local title=text('title',f,spec.title or app.name,'heading');title:SetPoint('TOPLEFT',16,-16)
-            local close=button('close',f,'×',function()self:Close()end);close:SetSize(26,26);close:SetPoint('TOPRIGHT',-10,-10)
-            local scroll=frame('scroll','ScrollFrame',f);self.scroll=scroll;scroll:SetPoint('TOPLEFT',16,-90);scroll:SetPoint('BOTTOMRIGHT',-44,16)
+            f:SetScript('OnHide',function()if not self._closing then self:_deactivate()end end)
+            f:SetScript('OnShow',function()
+                -- UIParent can hide and reveal a still-shown options shell.
+                if app._ready and not self._opening and not self._view then report(self:Open())end
+            end)
+            requireResource(app.ui:Style(f,'dialog'))
+            local title=text('title',f,spec.title or app.name,'heading',{size=18});title:SetPoint('TOPLEFT',16,-16)
+            if spec.footer and spec.footer:find('%S') then
+                local footer=text('footer',f,spec.footer,'muted',{size=11})
+                footer:SetJustifyH('RIGHT');footer:SetWordWrap(true);footer:SetPoint('BOTTOMRIGHT',-16,16)
+            end
+            if spec.subheader then
+                self._headerDivider=self._headerDivider or f:CreateTexture(nil,'ARTWORK')
+                self._headerDivider:SetColorTexture(1,1,1,1)
+                self._headerDivider:SetHeight(1)
+                self._headerDivider:SetAlpha(.7)
+                requireResource(app.ui:Color(self._headerDivider,'border'))
+            end
+            local scroll=frame('scroll','ScrollFrame',f);self.scroll=scroll;scroll:SetPoint('TOPLEFT',16,-50);scroll:SetPoint('BOTTOMRIGHT',-16,16)
             local child=frame('body','Frame',scroll);self.body=child;scroll:SetScrollChild(child)
-            local bar=frame('scrollbar','Slider',f,'BackdropTemplate');self.bar=bar;bar:EnableMouse(true);bar:SetPoint('TOPRIGHT',-10,-90);bar:SetPoint('BOTTOMRIGHT',-10,16);bar:SetWidth(8);bar:SetValueStep(1);bar:SetOrientation('VERTICAL')
+            local bar=frame('scrollbar','Slider',f,'BackdropTemplate');self.bar=bar;bar:EnableMouse(true);bar:SetPoint('TOPRIGHT',-16,-50);bar:SetPoint('BOTTOMRIGHT',-16,16);bar:SetWidth(8);bar:SetValueStep(1);bar:SetOrientation('VERTICAL')
             requireResource(app.ui:Style(bar,'scrollbar'));bar._thumb=bar._sndControlArt.thumb
             bar:SetScript('OnValueChanged',function(_,value)
                 if not self._refreshing and value~=(self._offsets[self._page] or 0)then self:_cancelEditors()end
                 scroll:SetVerticalScroll(value);self._offsets[self._page]=value
             end)
             scroll:EnableMouseWheel(true);scroll:SetScript('OnMouseWheel',function(_,delta)bar:SetValue(math.max(0,math.min(self._maximum or 0,(self._offsets[self._page] or 0)-delta*30)))end)
-            for i,page in ipairs(self._pages) do
-                local b=button('tab:'..page.id,f,page.label or page.id,function()report(self:SelectPage(page.id))end)
+            for i,page in ipairs(tabs) do
+                local b=button(page._tabKey,f,page.label or page.id,function()report(self:SelectPage(page.id))end)
                 local tabWidth=((spec.width or 640)-32-(#self._pages-1)*4)/#self._pages
                 b:SetSize(tabWidth,26);b:SetPoint('TOPLEFT',16+(i-1)*(tabWidth+4),-50)
                 if not b._selected then
@@ -326,7 +510,15 @@ SND._install[#SND._install + 1] = function(app)
                     requireResource(app.ui:Color(b._selected,'accent'))
                 end
             end
-            if not self._keep then local ok,result=app.layout:KeepOnScreen(f,{margin=8});I.check(ok,result.message or 'layout unavailable');self._keep=result end
+            if not self._keep then
+                local ok,result=app.layout:KeepOnScreen(f,{margin=8})
+                if ok then
+                    self._keep=result
+                else
+                    f:SetClampedToScreen(true)
+                    app.log:Warn('Options window using native screen clamping',{reason=result.message})
+                end
+            end
             if not self._escape then
                 UISpecialFrames=UISpecialFrames or {};table.insert(UISpecialFrames,name)
                 self._escape=I.handle(app,function()
@@ -401,8 +593,103 @@ SND._install[#SND._install + 1] = function(app)
             end
             return y
         end
+        function panel:_layoutPage(page,width)
+            self.body:SetWidth(width)
+            self._used,self._usedText={},{}
+            local y=0
+            if page._profiles then y=self:_profiles()+12 end
+            for si,section in ipairs(page.sections or {}) do
+                if section.title then
+                    local label=text(section._titleKey,self.body,section.title,'heading');label:ClearAllPoints();label:SetWidth(width);label:SetWordWrap(true);label:SetPoint('TOPLEFT',0,-y);y=y+label:GetStringHeight()+10
+                end
+                local columns,columnWidth=app.layout:Columns(width,section.layout)
+                local column,rowHeight=0,0
+                local controls=section.controls or {}
+                local down=section.flow=='column' and columns>1
+                local shortColumn,extra
+                if down then
+                    local visible={}
+                    for _,c in ipairs(controls)do
+                        if not c.visible or c.visible(app) then visible[#visible+1]=c
+                        elseif self._components[c._poolKey] then self._components[c._poolKey]:Cancel() end
+                    end
+                    controls=visible
+                    shortColumn,extra=math.floor(#controls/columns),#controls%columns
+                end
+                for i,c in ipairs(controls) do
+                    if down then
+                        -- Layout still measures each visual row together. Read its cell
+                        -- from the authored column, giving the first columns any extra row.
+                        local first=1+column*shortColumn+math.min(column,extra)
+                        c=controls[first+math.floor((i-1)/columns)]
+                    end
+                    local id=c._poolKey
+                    if down or not c.visible or c.visible(app) then
+                        local widget,height,label=control(id,self.body,c,columnWidth,section.layout)
+                        local x=column*(columnWidth+section.layout.columnGap)
+                        if c.type=='custom' then
+                            widget:ClearAllPoints();widget:SetPoint('TOPLEFT',x,-y)
+                        else
+                            local kind=c.type=='checkbox' and 'check' or c.type=='button' and 'action' or c.type=='description' and 'text' or 'field'
+                            local ok,result=app.layout:Row(self.body,{width=columnWidth,x=x,y=y,kind=kind,
+                                label=kind=='action' and widget.text or label,control=widget,hint=self._texts[id..':hint'],
+                                layout=section.layout,controlWidth=c.width,align=c.align})
+                            requireResource(ok,result);height=result
+                            if c.type=='select' or c.type=='font' then caption(widget,widget._fullCaption)end
+                            if c.type=='slider' and not c.editable then
+                                local value=self._texts[id..':value']
+                                widget:SetWidth(math.max(1,widget:GetWidth()-value:GetWidth()-8))
+                            end
+                        end
+                        rowHeight=math.max(rowHeight,height);column=column+1
+                        if column==columns then y=y+rowHeight;column,rowHeight=0,0 end
+                    elseif self._components[id] then self._components[id]:Cancel() end
+                end
+                y=y+rowHeight
+                if si<#page.sections then y=y+12 end
+            end
+            for id,widget in pairs(self._pool)do if widget:GetParent()==self.body and not self._used[id] then widget:Hide()end end
+            for id,label in pairs(self._texts)do if label:GetParent()==self.body and not self._usedText[id] then label:Hide()end end
+            self._used,self._usedText=nil,nil
+            return y
+        end
+        local function layoutHeader(frameWidth)
+            local title=panel._texts.title
+            local close=panel._pool.close
+            local titleWidth=frameWidth-76
+            title:SetWidth(titleWidth);title:SetHeight(0);title:SetWordWrap(true)
+            local headerBottom=math.max(48,title:GetStringHeight()+32,close:GetHeight()+24)
+            local function leftHeight(available)
+                local titleHeight=title:GetStringHeight()
+                if not spec.subheader then return titleHeight end
+                local width=math.min(available,spec.subheader.width)
+                local host,height=customComponent('subheader',panel.frame,spec.subheader,width)
+                host:ClearAllPoints();host:SetPoint('TOPLEFT',16,-(16+titleHeight+8))
+                return titleHeight+8+height
+            end
+            if not spec.header then return math.max(headerBottom,24+leftHeight(frameWidth-32)) end
+
+            local width=math.min(spec.header.width,frameWidth-32)
+            local host,height=customComponent('header',panel.frame,spec.header,width)
+            local rightInset=18+close:GetWidth()
+            local beside=frameWidth-16-12-width-rightInset
+            local captionWidth=title.GetUnboundedStringWidth and title:GetUnboundedStringWidth() or title:GetStringWidth()
+            host:ClearAllPoints()
+            local preferred=math.max(captionWidth,spec.subheader and spec.subheader.width or 0)
+            if beside>=math.min(120,preferred) then
+                title:SetWidth(beside)
+                local rowHeight=math.max(leftHeight(beside),height)
+                host:SetPoint('TOPRIGHT',-rightInset,-16)
+                return math.max(close:GetHeight()+24,24+rowHeight)
+            end
+            -- Put the preview below the title when the close control and
+            -- preview would otherwise squeeze the caption into a few letters.
+            headerBottom=math.max(headerBottom,24+leftHeight(frameWidth-32))
+            host:SetPoint('TOPRIGHT',-16,-headerBottom)
+            return headerBottom+height+12
+        end
         function panel:Refresh()
-            if not self:IsShown() then return true end
+            if not self._view or not self:IsShown() then return true end
             if self._refreshing then self._refreshAgain=true;return true end
             if self:_menuOpen() then self._refreshPending=true;return true end
             self._refreshPending=nil
@@ -414,74 +701,61 @@ SND._install[#SND._install + 1] = function(app)
                 local scale=math.min(1,math.max(.1,(UIParent:GetWidth()-16)/frameWidth))
                 self.frame:SetScale(scale);self.frame:SetWidth(frameWidth)
                 self.frame:SetHeight(math.max(140,math.min(spec.height or 500,(UIParent:GetHeight()-16)/scale)))
-                fitButton(self._pool.close)
-                local title=self._texts.title;title:SetWidth(frameWidth-76);title:SetHeight(0);title:SetWordWrap(true)
-                local tabY=math.max(50,title:GetStringHeight()+28)
-                local count,tabWidth=app.layout:Columns(frameWidth-32,{columns=math.min(4,#self._pages),minColumnWidth=110,columnGap=4})
+                refreshClose()
+                local tabY=layoutHeader(frameWidth)
+                if self._headerDivider then
+                    local divider=self._headerDivider
+                    divider:ClearAllPoints()
+                    divider:SetPoint('TOPLEFT',16,-tabY+2)
+                    divider:SetPoint('TOPRIGHT',-16,-tabY+2)
+                    tabY=tabY+5
+                end
+                local count,tabWidth=app.layout:Columns(frameWidth-32,{columns=math.max(1,math.min(4,#tabs)),minColumnWidth=110,columnGap=4})
                 local rowHeight=0
-                for index,p in ipairs(self._pages)do
-                    local b=self._pool['tab:'..p.id];b:SetWidth(tabWidth);fitButton(b)
+                for index,p in ipairs(tabs)do
+                    local b=self._pool[p._tabKey];b:SetWidth(tabWidth);fitButton(b)
                     rowHeight=math.max(rowHeight,b:GetHeight())
                     if index%count==0 or index==#self._pages then
                         local first=index-((index-1)%count)
                         for j=first,index do
-                            local tab=self._pool['tab:'..self._pages[j].id];tab:SetHeight(rowHeight)
+                            local tab=self._pool[self._pages[j]._tabKey];tab:SetHeight(rowHeight)
                             tab:ClearAllPoints();tab:SetPoint('TOPLEFT',16+(j-first)*(tabWidth+4),-tabY)
                         end
                         tabY=tabY+rowHeight+4;rowHeight=0
                     end
                 end
-                local bodyTop=tabY+10
+                local bodyTop=#tabs>0 and tabY+10 or tabY
+                local bodyBottom=16
+                local footer=self._texts.footer
+                if footer then
+                    footer:SetWidth(frameWidth-32);footer:SetHeight(0)
+                    local height=footer:GetStringHeight();footer:SetHeight(height)
+                    bodyBottom=bodyBottom+height+6
+                end
                 -- Reserve a usable body even when wrapped navigation is taller
                 -- than the requested shell. Scale only if that minimum cannot fit.
-                local minimumHeight=bodyTop+64
+                local minimumHeight=bodyTop+48+bodyBottom
                 scale=math.min(scale,math.max(.1,(UIParent:GetHeight()-16)/minimumHeight))
                 self.frame:SetScale(scale)
                 self.frame:SetHeight(math.max(minimumHeight,math.min(spec.height or 500,(UIParent:GetHeight()-16)/scale)))
-                self.scroll:ClearAllPoints();self.scroll:SetPoint('TOPLEFT',16,-bodyTop);self.scroll:SetPoint('BOTTOMRIGHT',-44,16)
-                self.bar:ClearAllPoints();self.bar:SetPoint('TOPRIGHT',-10,-bodyTop);self.bar:SetPoint('BOTTOMRIGHT',-10,16)
-                local width=frameWidth-60;self.body:SetWidth(width)
-                self._used,self._usedText={},{}
-                local page;for _,p in ipairs(self._pages)do if p.id==self._page then page=p end end
-                local y=0
-                if page._profiles then y=self:_profiles()+12 end
-                for si,section in ipairs(page.sections or {}) do
-                    if section.title then
-                        local label=text(page.id..':section:'..si,self.body,section.title,'heading');label:ClearAllPoints();label:SetWidth(width);label:SetWordWrap(true);label:SetPoint('TOPLEFT',0,-y);y=y+label:GetStringHeight()+10
-                    end
-                    local columns,columnWidth=app.layout:Columns(width,section.layout)
-                    local column,rowHeight=0,0
-                    for ci,c in ipairs(section.controls or {}) do
-                        local id=page.id..':'..si..':'..(c.id or ci)
-                        if not c.visible or c.visible(app) then
-                            local widget,height,label=control(id,self.body,c,columnWidth)
-                            local x=column*(columnWidth+section.layout.columnGap)
-                            if c.type=='custom' then
-                                widget:ClearAllPoints();widget:SetPoint('TOPLEFT',x,-y)
-                            else
-                                local kind=c.type=='checkbox' and 'check' or c.type=='button' and 'action' or c.type=='description' and 'text' or 'field'
-                                local ok,result=app.layout:Row(self.body,{width=columnWidth,x=x,y=y,kind=kind,
-                                    label=kind=='action' and widget.text or label,control=widget,hint=self._texts[id..':hint'],
-                                    layout=section.layout,controlWidth=c.width,align=c.align})
-                                requireResource(ok,result);height=result
-                                if c.type=='select' or c.type=='font' then caption(widget,widget._fullCaption)end
-                            end
-                            rowHeight=math.max(rowHeight,height);column=column+1
-                            if column==columns then y=y+rowHeight;column,rowHeight=0,0 end
-                        elseif self._components[id] then self._components[id]:Hide() end
-                    end
-                    y=y+rowHeight
-                    y=y+12
+                self.scroll:ClearAllPoints();self.scroll:SetPoint('TOPLEFT',16,-bodyTop);self.scroll:SetPoint('BOTTOMRIGHT',-16,bodyBottom)
+                self.bar:ClearAllPoints();self.bar:SetPoint('TOPRIGHT',-16,-bodyTop);self.bar:SetPoint('BOTTOMRIGHT',-16,bodyBottom)
+                local viewportHeight=self.frame:GetHeight()-bodyTop-bodyBottom
+                local page
+                for _,p in ipairs(self._pages)do if p.id==self._page then page=p;break end end
+                local width=frameWidth-32
+                local y=self:_layoutPage(page,width)
+                if y>viewportHeight then
+                    -- Only an overflowing page pays for the scrollbar and its gap.
+                    self.scroll:SetPoint('BOTTOMRIGHT',-32,bodyBottom)
+                    y=self:_layoutPage(page,width-16)
                 end
-                for id,widget in pairs(self._pool)do if widget:GetParent()==self.body and not self._used[id] then widget:Hide()end end
-                for id,label in pairs(self._texts)do if label:GetParent()==self.body and not self._usedText[id] then label:Hide()end end
-                self._used,self._usedText=nil,nil
-                for _,p in ipairs(self._pages)do
-                    local b=self._pool['tab:'..p.id];b._selected:SetShown(p.id==self._page)
+                for _,p in ipairs(tabs)do
+                    local b=self._pool[p._tabKey];b._selected:SetShown(p.id==self._page)
                     requireResource(app.ui:Color(b.text,p.id==self._page and 'accent' or 'muted'))
                 end
-                self.body:SetHeight(math.max(1,y));self._maximum=math.max(0,y-self.scroll:GetHeight())
-                self.bar._thumb:SetHeight(math.max(24,self.bar:GetHeight()*math.min(1,self.scroll:GetHeight()/math.max(1,y))))
+                self.body:SetHeight(math.max(1,y));self._maximum=math.max(0,y-viewportHeight)
+                self.bar._thumb:SetHeight(math.max(24,viewportHeight*math.min(1,viewportHeight/math.max(1,y))))
                 self.bar:SetMinMaxValues(0,self._maximum);self.bar:SetValue(math.min(self._maximum,self._offsets[self._page] or 0));self.bar:SetShown(self._maximum>0)
                 if self._keep then self._keep:Refresh() end
             end)
@@ -501,6 +775,10 @@ SND._install[#SND._install + 1] = function(app)
                 self:_deactivate()
                 if self:_menuOpen()then return false,I.error('build','Options menu could not be closed')end
                 if pageID then self._page=pageID end
+                if not self.frame:GetParent():IsVisible() then
+                    self.frame:Show() -- Its inherited OnShow will activate the requested page.
+                    return true
+                end
                 local owner=app:Scope();self._view=owner
                 if not self.frame:IsShown()then self.frame:Show()end
                 if self._view~=owner or not self.frame:IsShown()then return false,I.error('build','Options hidden during opening')end

@@ -1,16 +1,16 @@
 {
   "repository": "https://github.com/elithrar/SomethingNeedDoing",
-  "version": "0.5.4",
-  "commit": "c4510dedd22d0c68f090c525357d422b32dac815",
+  "version": "0.6.2",
+  "commit": "dd74f734fa8152057ba517e54c6484b5406799d1",
   "sha256": {
-    "Core.lua": "b26c667c9fb11ed1c8cffb8c6f7d1c0a24e9eff84680c80fd0be20fc24695695",
+    "Core.lua": "7bebe60a85affc6bfed202ac8748b2921af00af77ccaa4a219d802db2d3f31fa",
     "Diagnostics.lua": "c1b9608bd0539d4f70bffebb492e71c185233abb5ade87413f8124439c3d0c6e",
-    "Scope.lua": "000613adc449267ff098c01807478d3f29fd8b0ca45325f835a3b5ff94ad3c9c",
+    "Scope.lua": "88986749b088971b319cc55750ce67c607f80a438a4545a3f6641c3a4acf7eff",
     "State.lua": "2ec831ef4c4ca0d04fe64b2b33bd561eb92680e5b626628fbe56254226fcd71c",
-    "Settings.lua": "1c689dde87f9e83b81d6d77662b9bafcb5f45733399293c398f8725043d4e474",
-    "UI.lua": "9254563892e3477d775cc891d9bacb8db8f8224cd4fc8cd8520ff68111b68185",
-    "Options.lua": "ab8b803b0c6781421214d2688977e058ba8f34c939e79d19308227f613b71dac",
+    "Settings.lua": "044e0baae4d83e6c0a593444a2be2707cdc1bd46c6a069937b2a17b4cf68b154",
+    "UI.lua": "e06651d79d94d5d2f40d2575ec7ec1895789da37934c592838e1aec18b590c9f",
+    "Options.lua": "b1686ace8769da23ccb23059a539fab5d9404d41f6a472c051ee98fa2ce2ecb8",
     "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
   },
-  "tag": "v0.5.4"
+  "tag": "v0.6.2"
 }

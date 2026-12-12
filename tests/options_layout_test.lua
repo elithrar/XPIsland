@@ -15,8 +15,8 @@ for _,theme in ipairs({'modern','forever'})do
     W.set('theme',theme);aligned('levelUpDuration');aligned('autoCollapseDuration')
     eq(panel._maximum,0,'Behavior fits without scrolling at normal viewport')
     eq(panel.bar:IsShown(),false)
-    eq(panel._pool['tab:behavior']._selected:IsShown(),true)
-    eq(panel._pool['tab:appearance']._selected:IsShown(),false)
+    eq(panel._pool[':tab:behavior']._selected:IsShown(),true)
+    eq(panel._pool[':tab:appearance']._selected:IsShown(),false)
     eq(W.control('locked','behavior').template,'BackdropTemplate')
 end
 W.set('autoCollapse',false);eq(W.control('autoCollapseDuration','behavior'):IsEnabled(),false)
@@ -39,8 +39,8 @@ UIParent:SetSize(900,650);W.event('DISPLAY_SIZE_CHANGED');eq(panel._maximum,0);e
 W.set('theme','modern');W.svg('dist/options-behavior.svg',panel.frame)
 -- Dispatch user-facing clicks with mouse/visibility gates, not only SelectPage.
 for _,id in ipairs({'appearance','tracking','profiles','behavior','appearance'})do
-    assert(W.inputClick(panel._pool['tab:'..id]),'tab accepts mouse input')
-    eq(panel._page,id);eq(panel:IsShown(),true);eq(panel._pool['tab:'..id]._selected:IsShown(),true)
+    assert(W.inputClick(panel._pool[':tab:'..id]),'tab accepts mouse input')
+    eq(panel._page,id);eq(panel:IsShown(),true);eq(panel._pool[':tab:'..id]._selected:IsShown(),true)
 end
 local font=W.control('font','appearance')
 for _,key in ipairs({'normal','rested'})do
@@ -59,14 +59,14 @@ UIParent:SetSize(360,650);W.event('DISPLAY_SIZE_CHANGED')
 eq(panel.frame:GetEffectiveScale()/UIParent:GetEffectiveScale(),1,'narrow screens preserve selected font scale')
 assert(W.control('font'):GetTop()<panel._texts['appearance:1:font:label']:GetTop(),'font field stacks')
 assert(rested:GetTop()<normal:GetTop(),'color columns collapse')
-assert(panel._pool['tab:tracking']:GetTop()<panel._pool['tab:appearance']:GetTop(),'tabs wrap into reachable rows')
+assert(panel._pool[':tab:tracking']:GetTop()<panel._pool[':tab:appearance']:GetTop(),'tabs wrap into reachable rows')
 for _,button in pairs(panel._buttons)do eq(button.text:GetEffectiveScale()/button:GetEffectiveScale(),1,'captions do not shrink')end
 W.svg('dist/options-narrow.svg',panel.frame)
 UIParent:SetSize(900,650);W.event('DISPLAY_SIZE_CHANGED');eq(#W.objects,wideCount,'responsive layout reuses controls')
 W.svg('dist/options-appearance.svg',panel.frame)
 assert(W.inputClick(panel._pool.close));eq(panel:IsShown(),false)
-assert(not W.inputClick(panel._pool['tab:behavior']));W.open('appearance')
-assert(W.inputClick(panel._pool['tab:behavior']));eq(panel._page,'behavior')
+assert(not W.inputClick(panel._pool[':tab:behavior']));W.open('appearance')
+assert(W.inputClick(panel._pool[':tab:behavior']));eq(panel._page,'behavior')
 print('PASS compact Behavior layout, theme chrome, active tabs, profile shortcuts, disabled state, scrolling and reuse')
 
 -- Exercise the player's slash command and actual tab callback, including an
@@ -75,7 +75,7 @@ local command=SlashCmdList.XPISLAND_SND_XPISLAND
 panel:Close();command('');assert(panel:IsShown())
 local first=panel._view;local hideCount=0
 panel.frame:HookScript('OnHide',function()hideCount=hideCount+1 end)
-assert(W.inputClick(panel._pool['tab:tracking']));eq(panel._page,'tracking');assert(not first.active)
+assert(W.inputClick(panel._pool[':tab:tracking']));eq(panel._page,'tracking');assert(not first.active)
 eq(hideCount,0,'tabs do not hide the shell')
 assert(W.control('mode','tracking'):IsVisible(),'new page content is visible')
 command('');eq(panel:IsShown(),false);assert(panel._view==nil)
@@ -83,7 +83,7 @@ command('');eq(panel:IsShown(),true)
 local stale=panel._view
 panel.frame.shown=false -- model an interrupted native OnHide, before ownership was released
 command('');assert(panel:IsShown() and not stale.active)
-assert(W.inputClick(panel._pool['tab:behavior']));eq(panel._page,'behavior')
+assert(W.inputClick(panel._pool[':tab:behavior']));eq(panel._page,'behavior')
 local locked=W.control('locked','behavior');local before=ns.App:Get('locked')
 assert(W.inputClick(locked));eq(ns.App:Get('locked'),not before,'reopened page still commits controls')
 local reused=#W.objects

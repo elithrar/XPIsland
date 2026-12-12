@@ -4,6 +4,17 @@ local edges = {
     default='Interface\\Tooltips\\UI-Tooltip-Border', thin='Interface\\Buttons\\WHITE8X8',
     tooltip='Interface\\Tooltips\\UI-Tooltip-Border', dialog='Interface\\DialogFrame\\UI-DialogBox-Border',
 }
+-- Forever's Backdrop.lua specifies the 32px dialog corners and their fill
+-- insets. A smaller edge or a dark tint flattens the engraved highlights.
+local gameDialog = {
+    bgFile='Interface\\DialogFrame\\UI-DialogBox-Background-Dark', edgeFile=edges.dialog,
+    tile=true, tileEdge=true, tileSize=32, edgeSize=32,
+    insets={left=11,right=12,top=12,bottom=11},
+}
+local gameControl = {
+    bgFile='Interface\\Buttons\\WHITE8X8', edgeFile=edges.tooltip, edgeSize=8,
+    insets={left=2,right=2,top=2,bottom=2},
+}
 local roles = { dialog=true, section=true, button=true, tab=true, input=true, dropdown=true, checkbox=true, slider=true, scrollbar=true }
 local controls = {dropdown=true,checkbox=true,slider=true,scrollbar=true}
 local function nativeObject(value)
@@ -34,6 +45,9 @@ SND.Themes = {
     modern = { label='Modern', colors={surface={.035,.04,.055,.97},border={.19,.20,.23,1},accent={.86,.79,.63,1},text={.93,.94,.97,1},muted={.65,.65,.68,1}}, border='thin' },
     forever = { label='WoW Forever', colors={surface={.08,.065,.045,.97},border={.57,.44,.25,1},accent={.83,.72,.49,1},text={.94,.90,.80,1},muted={.7,.65,.55,1}}, border='dialog' },
 }
+-- Record the preset before copying declarations. A consumer may define a
+-- different theme under the same ID and still own its entire palette.
+local usesGameArtwork = setmetatable({}, {__mode='k'})
 local function themeDefinition(definition)
     I.check(I.plain(definition),'theme must be a plain definition')
     local result=I.copy(definition)
@@ -46,6 +60,9 @@ local function themeDefinition(definition)
         for _,v in ipairs(color)do I.check(V.Number(v) and v>=0 and v<=1,'theme color must be in [0,1]')end
     end
     I.check(result.tokens==nil or I.plain(result.tokens),'theme tokens must be plain data')
+    if definition == SND.Themes.forever or I.equal(result,SND.Themes.forever) then
+        usesGameArtwork[result] = true
+    end
     return result
 end
 SND._install[#SND._install + 1] = function(app)
@@ -78,20 +95,88 @@ SND._install[#SND._install + 1] = function(app)
         local entries={};for id,definition in pairs(definitions)do entries[#entries+1]={value=id,label=definition.label}end
         table.sort(entries,function(a,b)return a.label<b.label end);return entries
     end
+    local function paintSlider(frame, game, accent, hovered)
+        local art = frame._sndControlArt
+        local thumb = art.thumb
+        if game ~= frame._sndGameSlider then
+            if game then
+                art.railLeft = art.railLeft or frame:CreateTexture(nil,'BACKGROUND')
+                art.railMiddle = art.railMiddle or frame:CreateTexture(nil,'BACKGROUND')
+                art.railRight = art.railRight or frame:CreateTexture(nil,'BACKGROUND')
+                art.railLeft:SetAtlas('Minimal_SliderBar_Left')
+                art.railMiddle:SetAtlas('_Minimal_SliderBar_Middle')
+                art.railRight:SetAtlas('Minimal_SliderBar_Right')
+                art.railLeft:SetSize(6,8)
+                art.railRight:SetSize(6,8)
+                art.railLeft:SetPoint('LEFT',frame,'LEFT',6,0)
+                art.railRight:SetPoint('RIGHT',frame,'RIGHT',-6,0)
+                art.railMiddle:SetHeight(8)
+                art.railMiddle:SetPoint('LEFT',art.railLeft,'RIGHT')
+                art.railMiddle:SetPoint('RIGHT',art.railRight,'LEFT')
+                thumb:SetTexture('Interface\\Buttons\\UI-SliderBar-Button-Horizontal')
+                thumb:SetSize(24,24)
+            else
+                thumb:SetColorTexture(1,1,1,1)
+                thumb:SetSize(10,18)
+            end
+            for _,key in ipairs({'railLeft','railMiddle','railRight'}) do
+                if art[key] then art[key]:SetShown(game) end
+            end
+            frame._sndGameSlider = game
+        end
+        if not game then
+            thumb:SetVertexColor(unpack(accent))
+        elseif hovered then
+            thumb:SetVertexColor(1,1,1)
+        else
+            thumb:SetVertexColor(.94,.91,.84)
+        end
+    end
     local function paint(frame,role)
         if not safeFrame(frame)then return end
         local theme=resolved()
-        local edge=role=='dialog' and theme.border or 'thin'
-        frame:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile=edges[edge],edgeSize=edge=='thin' and 1 or edge=='dialog' and 16 or 12,
-            insets={left=3,right=3,top=3,bottom=3}})
-        frame:SetBackdropColor(unpack(theme.colors.surface));frame:SetBackdropBorderColor(unpack(theme.colors[styled[frame].hover and (not frame.IsEnabled or frame:IsEnabled()) and 'accent' or 'border']))
+        local game = usesGameArtwork[theme]
+        local record = styled[frame]
+        if game and role=='slider' and frame.GetOrientation and not record.orientationHook then
+            -- Options sets orientation after constructing its control. If a
+            -- consumer disallows method hooks, its current orientation can
+            -- still be drawn and rechecked at the next style refresh.
+            local ok, hook = record.owner:PostHook(frame,'SetOrientation',function()paint(frame,role)end)
+            if ok then record.orientationHook = hook end
+        end
+        local hovered = record.hover and (not frame.IsEnabled or frame:IsEnabled())
+        local edgeColor = theme.colors[hovered and 'accent' or 'border']
+        if role=='dialog' then frame._sndGameDialog = game == true end
+        local gameSlider = game and role=='slider' and (not frame.GetOrientation or frame:GetOrientation()=='HORIZONTAL')
+        if game and role=='dialog' then
+            frame:SetBackdrop(gameDialog)
+            frame:SetBackdropColor(1,.96,.90,.98)
+            frame:SetBackdropBorderColor(.98,.95,.87,1)
+        elseif gameSlider then
+            frame:SetBackdrop(nil)
+        elseif game and (role=='button' or role=='tab' or role=='dropdown' or role=='input' or role=='checkbox') then
+            frame:SetBackdrop(gameControl)
+            frame:SetBackdropColor(.13,.105,.075,.98)
+            frame:SetBackdropBorderColor(unpack(edgeColor))
+        else
+            local edge=role=='dialog' and theme.border or 'thin'
+            frame:SetBackdrop({bgFile='Interface\\Buttons\\WHITE8X8',edgeFile=edges[edge],edgeSize=edge=='thin' and 1 or edge=='dialog' and 16 or 12,
+                insets={left=3,right=3,top=3,bottom=3}})
+            frame:SetBackdropColor(unpack(theme.colors.surface))
+            frame:SetBackdropBorderColor(unpack(edgeColor))
+        end
         if controls[role] then
             local art=frame._sndControlArt
             if role=='dropdown' then
+                frame._sndGameDropdown = game == true
                 frame.Background:Hide();frame.Arrow:Hide()
                 frame.Text:SetTextColor(unpack(theme.colors.text))
             end
-            for _,texture in pairs(art)do texture:SetVertexColor(unpack(theme.colors.accent))end
+            if role=='slider' then
+                paintSlider(frame,gameSlider==true,theme.colors.accent,hovered)
+            else
+                for _,texture in pairs(art)do texture:SetVertexColor(unpack(theme.colors.accent))end
+            end
             frame:SetAlpha(frame:IsEnabled() and 1 or .45)
         end
     end
@@ -172,10 +257,49 @@ SND._install[#SND._install + 1] = function(app)
             end
         end
         record.role=role
-        local ok,err=pcall(function()prepareControl(frame,role);paint(frame,role)end)
+        local ok,err=pcall(function()
+            if role~='slider' and frame._sndGameSlider then
+                paintSlider(frame,false,resolved().colors.accent,false)
+            end
+            prepareControl(frame,role)
+            paint(frame,role)
+        end)
         if not ok then
             if fresh then if record.owner then record.owner:Cancel()end;styled[frame]=nil end
             return false,I.error('unavailable',err)
+        end
+        return true
+    end
+    -- Forever uses the Mainline menu family. Every radio has a ring that
+    -- anchors its label. Only the selected row has a second, higher texture.
+    local function styleRadio(button)
+        local ring=button.leftTexture1
+        if not ring then return end
+        ring:SetAlpha(0)
+        local check=button.leftTexture2
+        if check then
+            check:SetAtlas('common-dropdown-icon-checkmark-yellow',true)
+            check:ClearAllPoints()
+            check:SetPoint('CENTER',ring,'CENTER',2,1)
+        end
+    end
+    function ui:StyleMenu(root)
+        if app._disposed then return false,I.error('unavailable')end
+        I.check(type(root)=='table' and type(root.AddMenuAcquiredCallback)=='function','root menu description required')
+        local theme=resolved()
+        if usesGameArtwork[theme] then
+            local surface=theme.colors.surface
+            root:AddMenuAcquiredCallback(function(menu)
+                -- The compositor releases this fill when the native popup is
+                -- reclaimed. Its border and the rows draw above it.
+                local fill=menu:AttachTexture()
+                fill:SetDrawLayer('BACKGROUND')
+                fill:SetColorTexture(surface[1],surface[2],surface[3],1)
+                fill:SetAllPoints()
+            end)
+            MenuUtil.TraverseMenu(root,function(description)
+                if description:IsRadio() then description:AddInitializer(styleRadio)end
+            end)
         end
         return true
     end
@@ -213,32 +337,68 @@ SND._install[#SND._install + 1] = function(app)
         for name in pairs(names) do out[#out+1]={label=name,value=name} end
         table.sort(out,function(a,b) return a.label < b.label end); return out
     end
-    local function apply(object, entry)
-        local role,options=entry.role,entry.options
-        local fallback, nativeSize, flags = nativeFont()
-        local path = fallback
-        local selected = preference(); media = media or getMedia()
-        if selected == 'Arial' then path='Fonts\\ARIALN.TTF'
-        elseif selected == 'Friz Quadrata' then path='Fonts\\FRIZQT__.TTF'
+    local function familyPath(selected,preview)
+        if selected == 'Arial' then return 'Fonts\\ARIALN.TTF'
+        elseif selected == 'Friz Quadrata' then return 'Fonts\\FRIZQT__.TTF'
         elseif selected == 'Game tooltip' then
             local tooltip=GameTooltipTextLeft2 or GameTooltipText
-            if tooltip and tooltip.GetFont then path=tooltip:GetFont()end
-        elseif media and media.Fetch then path = media:Fetch('font', selected, true) or fallback end
+            if tooltip and tooltip.GetFont then return tooltip:GetFont()end
+        elseif media then
+            -- Fetch honors a global override. A sample identifies the named asset itself.
+            if preview and media.HashTable then
+                local files=media:HashTable('font')
+                if type(files)=='table' then return files[selected] end
+            end
+            if media.Fetch then return media:Fetch('font',selected,true) end
+        end
+    end
+    local function setFont(object,path,size,flags)
+        if type(path)~='string' or path=='' then return end
+        local ok,result=pcall(object.SetFont,object,path,size,flags)
+        if not ok or result==false then return end
+        local read,actual,height,actualFlags=pcall(object.GetFont,object)
+        if read and type(actual)=='string' and actual:gsub('/','\\'):lower()==path:gsub('/','\\'):lower()
+            and V.Number(height) and height>0 then return actual,height,actualFlags end
+    end
+    -- Blizzard's menu compositor forbids SetFont on its pooled row labels.
+    -- Reuse FontObjects by row index as menus reopen or the list of families changes.
+    local previewFonts={}
+    function fonts:_menuPreview(index,name)
+        local ok,path=pcall(familyPath,name,true)
+        if not ok or type(path)~='string' or path=='' then return GameFontNormal end
+        local slot=previewFonts[index]
+        if not slot then
+            local created,font=pcall(CreateFont,app.name..'_SND_MenuPreview'..index)
+            if not created or not font then return GameFontNormal end
+            slot={font=font}
+            previewFonts[index]=slot
+        end
+        if slot.path~=path then
+            if not setFont(slot.font,path,sizes.menu,'') then slot.path=nil;return GameFontNormal end
+            slot.path=path
+        end
+        return slot.font
+    end
+    local function apply(object, entry)
+        local role,options=entry.role,entry.options
+        local fallback=nativeFont()
+        local selected=preference();media=media or getMedia()
+        local path=familyPath(selected) or fallback
         local request = selected .. ':' .. tostring(path)
         path = downgrade[request] or path
         local size = sizes[role]
         if (role == 'body' or role == 'muted') and app._ready and app._settingsFields and app._settingsFields.fontSize then size = app:Get('fontSize') end
-        size=options.size or size;flags=options.flags or ''
+        size=options.size or size
+        local flags=options.flags or ''
 
         local function try(candidate)
             local actual,height,actualFlags=object:GetFont()
             if not entry.native and entry.path==candidate and entry.size==size and entry.flags==flags and actual==entry.actual and height==entry.height and actualFlags==entry.actualFlags then return true end
-            local ok, result = pcall(object.SetFont,object,candidate,size,flags or '')
-            if not ok or result == false then return false end
-            local read, actual, height = pcall(object.GetFont,object)
-            local valid=read and type(actual)=='string' and actual:gsub('/','\\'):lower()==candidate:gsub('/','\\'):lower() and V.Number(height) and height>0
-            if valid then entry.native=nil;entry.path,entry.size,entry.flags=candidate,size,flags;entry.actual,entry.height,entry.actualFlags=object:GetFont()end
-            return valid
+            actual,height,actualFlags=setFont(object,candidate,size,flags)
+            if not actual then return false end
+            entry.native=nil;entry.path,entry.size,entry.flags=candidate,size,flags
+            entry.actual,entry.height,entry.actualFlags=actual,height,actualFlags
+            return true
         end
         if nativeFallback[request] then
             local native=nativeFallback[request]
@@ -270,12 +430,18 @@ SND._install[#SND._install + 1] = function(app)
         if options==nil then options={}end
         I.check(I.plain(options) and (options.size==nil or (V.Number(options.size) and options.size>0)) and (options.flags==nil or type(options.flags)=='string'),'invalid font options')
         startFonts()
-        local entry=applications[object] or {};applications[object]=entry
+        local entry=applications[object] or {}
+        local previousRole,previousOptions=entry.role,entry.options
         entry.role,entry.options=role,I.copy(options)
         local before=generation
         local ran,ok,err=pcall(apply,object,entry)
         if not ran then ok,err=false,I.error('unavailable',ok)end
-        if not ok then applications[object]=nil end
+        if ok then
+            applications[object]=entry
+            entry.refreshFailed=nil
+        else
+            entry.role,entry.options=previousRole,previousOptions
+        end
         if generation~=before and not refreshing then refreshFonts(false) end
         return ok,err
     end
@@ -297,7 +463,16 @@ SND._install[#SND._install + 1] = function(app)
         media=getMedia()
         for _=1,3 do
             local before=generation
-            for object,role in pairs(applications)do local ok,applied,err=pcall(apply,object,role);if not ok then applications[object]=nil;I.report(app,applied)elseif not applied then applications[object]=nil;I.report(app,err)end end
+            for object,entry in pairs(applications)do
+                local ok,applied,err=pcall(apply,object,entry)
+                if ok and applied then
+                    entry.refreshFailed=nil
+                elseif not entry.refreshFailed then
+                    -- Keep the binding for the next refresh and report once per failure.
+                    entry.refreshFailed=true
+                    I.report(app,ok and err or applied)
+                end
+            end
             if before==generation then break end
         end
         refreshing = nil
@@ -514,12 +689,15 @@ SND._install[#SND._install + 1] = function(app)
             if not called then return false,I.error('unavailable',ok)end
             return ok,err
         end
-        local function attach(ok, err)
-            if not ok then h:Cancel();return false,err end
+        local function attach(name, ok, err)
+            if not ok then
+                h:Cancel()
+                return false,I.error(err.code,name..': '..err.message)
+            end
             return true
         end
         for _,event in ipairs({'UI_SCALE_CHANGED','DISPLAY_SIZE_CHANGED'}) do
-            local ok,err=attach(owner:Event(event,function() h:Refresh() end))
+            local ok,err=attach(event,owner:Event(event,function() h:Refresh() end))
             if not ok then return false,err end
         end
         local hooks={{frame,'OnShow',function() h:Refresh() end},
@@ -529,7 +707,7 @@ SND._install[#SND._install + 1] = function(app)
             {frame,'OnDragStop',function() dragging=false;h:Refresh() end}}
         if anchor then hooks[#hooks+1]={anchor,'OnSizeChanged',function() h:Refresh() end} end
         for _,hook in ipairs(hooks) do
-            local ok,err=attach(owner:HookScript(unpack(hook)))
+            local ok,err=attach(hook[2],owner:HookScript(unpack(hook)))
             if not ok then return false,err end
         end
         h:Refresh(); return true, h

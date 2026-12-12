@@ -23,7 +23,7 @@ files = [line.strip() for line in toc.splitlines() if line.strip() and not line.
 assert files == ['Libs/SomethingNeedDoing/Core.lua', 'Libs/SomethingNeedDoing/Diagnostics.lua', 'Libs/SomethingNeedDoing/Scope.lua', 'Libs/SomethingNeedDoing/State.lua', 'Libs/SomethingNeedDoing/Settings.lua', 'Libs/SomethingNeedDoing/UI.lua', 'Libs/SomethingNeedDoing/Options.lua'] + ["Themes.lua", "Model.lua", "Settings.lua", "Progression.lua", "Played.lua", "UI.lua", "Options.lua", "Core.lua"]
 upstream = addon / "Libs/SomethingNeedDoing"
 pin = json.loads((upstream / "UPSTREAM.json").read_text())
-assert pin["tag"] == "v0.5.4" and pin["version"] == "0.5.4" and pin["commit"] == "c4510dedd22d0c68f090c525357d422b32dac815"
+assert pin["tag"] == "v0.6.2" and pin["version"] == "0.6.2" and pin["commit"] == "dd74f734fa8152057ba517e54c6484b5406799d1"
 assert set(pin["sha256"]) == {"Core.lua", "Diagnostics.lua", "Scope.lua", "State.lua", "Settings.lua", "UI.lua", "Options.lua", "LICENSE"}
 for name, checksum in pin["sha256"].items():
     assert hashlib.sha256((upstream / name).read_bytes()).hexdigest() == checksum, name

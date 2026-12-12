@@ -96,12 +96,23 @@ function methods:GetParent() return self.parent end
 function methods:SetScrollChild(child) self.scrollChild=child;child:ClearAllPoints();child:SetPoint("TOPLEFT",self,"TOPLEFT",0,self.scroll or 0) end
 function methods:SetVerticalScroll(value) self.scroll=value;if self.scrollChild then self.scrollChild:SetPoint("TOPLEFT",self,"TOPLEFT",0,value) end end
 function methods:EnableMouseWheel(value) self.mouseWheel=value end
+function methods:GetMenuDescription() return self.menuDescription end
 function methods:IsMenuOpen() return self.menuOpen==true end
 function methods:SetupMenu(generator) self.generator=generator;self:GenerateMenu() end
+MenuUtil = {}
+function MenuUtil.TraverseMenu(root, visit)
+    for _, entry in ipairs(root.entries) do if visit(entry) then return true end end
+    return false
+end
 function methods:GenerateMenu()
     local root={entries={},SetScrollMode=function(self,height) self.scrollHeight=height end,AddMenuReleasedCallback=function(self,callback)self.released=callback end}
+    function root:AddMenuAcquiredCallback(fn) self.acquired=fn end
     function root:CreateRadio(text,isSelected,select,value)
-        local entry={label=text,value=value,isSelected=isSelected,select=select,AddInitializer=function(self,f) self.initializer=f end}
+        local entry={label=text,value=value,isSelected=isSelected,select=select,IsRadio=function() return true end,
+            AddInitializer=function(self,f)
+                local previous=self.initializer
+                self.initializer=previous and function(row) previous(row); f(row) end or f
+            end}
         self.entries[#self.entries+1]=entry;return entry
     end
     self.generator(self,root);self.menuDescription=root
@@ -202,6 +213,7 @@ function methods:SetValueStep(v) self.step=v end
 function methods:SetObeyStepOnDrag(v) self.obeyStep=v end
 function methods:SetThumbTexture(t) if type(t)=="table" then self.thumb=t else self.thumb=self:CreateTexture(nil,"OVERLAY");self.thumb:SetTexture(t) end end
 function methods:GetThumbTexture() return self.thumb end
+function methods:GetValue() return self.value end
 function methods:SetValue(v)
     self.value=v
     if self.thumb then self.thumb:ClearAllPoints();self.thumb:SetPoint("CENTER",self,"LEFT",(v-self.minimum)/(self.maximum-self.minimum)*self.width,0) end
@@ -331,7 +343,7 @@ function W.choose(dropdown,value)
     assert(dropdown:IsVisible() and dropdown:IsEnabled(), 'open the page before choosing a dropdown value')
     dropdown:GenerateMenu()
     for _,e in ipairs(dropdown.menuDescription.entries) do
-        if e.value==value then e.select(value);dropdown:CloseMenu();return end
+        if e.value==value then dropdown.menuOpen=true;e.select(value);dropdown:CloseMenu();dropdown:GenerateMenu();W.advance(0);return end
     end
     error("No dropdown entry: "..tostring(value))
 end
