@@ -51,6 +51,8 @@ end
 -- recovery; these are native boundaries shared by XPIsland and the SND shell.
 for _,page in ipairs({'appearance','behavior','tracking','profiles'})do W.open(page) end
 W.open('appearance')
+W.fontFailures={[fonts['Missing font']]=true}
+local previews={}
 for _,dropdown in pairs(O.panel._menus) do
  dropdown:GenerateMenu()
  for _,entry in ipairs(dropdown.menuDescription.entries) do
@@ -59,12 +61,16 @@ for _,dropdown in pairs(O.panel._menus) do
   entry.initializer({fontString=guarded})
   if dropdown==W.control('font') then
    eq(fittedLabel,entry.label,'font preview fits the entry label')
-   assert(selectedFont,'font preview uses a Font object')
+   previews[entry.value]=assert(selectedFont,'font preview uses a Font object')
   else
    eq(selectedFont,O.panel._menuFont,'native rows use a shared Font object')
   end
  end
 end
+W.fontFailures=nil
+eq(previews.Expressway:GetFont(),fonts.Expressway,'preview uses the named typeface')
+eq(previews['2002']:GetFont(),fonts['2002'],'preview rows retain distinct typefaces')
+eq(previews['Missing font'],GameFontNormal,'missing typeface uses a readable native fallback')
 local function choose(name) W.open('appearance');W.choose(W.control('font'),name) end
 for _,name in ipairs({'Expressway','2002','2002 Bold','Arial','Friz Quadrata','Game tooltip'})do
  choose(name);allSurfaces(fonts[name] or (name=='Arial' and 'Fonts\\ARIALN.TTF' or tooltipFont))

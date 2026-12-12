@@ -343,7 +343,15 @@ function W.choose(dropdown,value)
     assert(dropdown:IsVisible() and dropdown:IsEnabled(), 'open the page before choosing a dropdown value')
     dropdown:GenerateMenu()
     for _,e in ipairs(dropdown.menuDescription.entries) do
-        if e.value==value then dropdown.menuOpen=true;e.select(value);dropdown:CloseMenu();dropdown:GenerateMenu();W.advance(0);return end
+        if e.value==value then
+            dropdown.menuOpen=true
+            e.select(value)
+            dropdown:CloseMenu()
+            dropdown:GenerateMenu()
+            -- SND defers the page refresh to OnUpdate after the popup closes.
+            W.advance(1/60)
+            return
+        end
     end
     error("No dropdown entry: "..tostring(value))
 end

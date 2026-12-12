@@ -23,6 +23,7 @@ W.set('autoCollapse',false);eq(W.control('autoCollapseDuration','behavior'):IsEn
 eq(W.control('autoCollapseDuration','behavior').alpha,.45)
 W.set('autoCollapse',true);eq(W.control('autoCollapseDuration','behavior').alpha,1)
 W.open('appearance');W.choose(W.control('placement','appearance'),'bottom');eq(ns.owner.profile.placement,'bottom')
+assert(not panel._refreshPending,'dropdown changes settle after the popup closes')
 W.click(W.control('resetPosition','appearance'));eq(ns.owner.profile.placement,'top')
 W.open('profiles');W.click(W.control('character','profiles'));eq(ns.owner.profileName,ns.owner.characterName)
 W.click(W.control('shared','profiles'));eq(ns.owner.profileName,'Shared')
@@ -90,3 +91,19 @@ local reused=#W.objects
 for _=1,10 do command('');assert(not panel:IsShown());command('');assert(panel:IsShown())end
 eq(#W.objects,reused,'slash close/reopen reuses native controls')
 print('PASS tab navigation without shell hiding and slash-command recovery after interrupted native hide')
+
+-- Hiding UIParent fires inherited visibility scripts without changing the
+-- shell's own shown flag. The mock only dispatches scripts for direct hides.
+local priorView=panel._view
+UIParent:Hide()
+panel.frame:GetScript('OnHide')(panel.frame)
+assert(panel:IsShown() and not panel.frame:IsVisible() and not priorView.active)
+W.set('locked',before)
+UIParent:Show()
+panel.frame:GetScript('OnShow')(panel.frame)
+eq(panel._page,'behavior')
+assert(panel._view.active and ns.Options.integrationText:IsVisible(),'custom status returns on the active page')
+eq(locked:GetChecked(),before,'restored controls reflect edits made while hidden')
+assert(W.inputClick(locked));eq(ns.App:Get('locked'),not before,'restored control commits changes')
+eq(#W.objects,reused,'inherited hide/show reuses controls')
+print('PASS options page, bindings and custom controls after inherited hide/show')
